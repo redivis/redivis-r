@@ -596,6 +596,9 @@ struct redivis_mount_ctx {
     char *mount_point; char *api_base_url; int verify_ssl;
     /* Replaced by C_fuse_set_auth_token while mounted, so always read under auth_mutex */
     char *auth_token; pthread_mutex_t auth_mutex;
+    /* Sent with every request, as "Name: value": how the client describes itself to the API (see
+       get_client_headers in R) */
+    char **request_headers; size_t n_request_headers;
     redivis_file_entry_t *entries; size_t n_entries;
     hash_table_t file_ht; hash_table_t dir_ht;
     dir_entry_t *dirs; size_t n_dirs;
@@ -1044,6 +1047,8 @@ static int transfer_attempt(transfer_t *t) {
         hdrs = dl_curl_slist_append(hdrs, auth_hdr);
     }
     pthread_mutex_unlock(&ctx->auth_mutex);
+    for (size_t i = 0; i < ctx->n_request_headers; i++)
+        hdrs = dl_curl_slist_append(hdrs, ctx->request_headers[i]);
 
     t->curl = curl; t->status_checked = 0; t->complete = 0; t->abandoned = 0; t->discard = 0;
     dl_curl_easy_setopt(curl, CURLOPT_URL, url);
@@ -1051,6 +1056,8 @@ static int transfer_attempt(transfer_t *t) {
     dl_curl_easy_setopt(curl, CURLOPT_RANGE, range);
     dl_curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, transfer_write_cb);
     dl_curl_easy_setopt(curl, CURLOPT_WRITEDATA, t);
+    /* The API redirects some reads to a signed URL for where the file is stored. curl sends the
+       headers above along, other than Authorization, which it keeps to the host it was set for. */
     dl_curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     dl_curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
     /* Required in a multithreaded program, where curl's signal-based timeouts aren't safe */
@@ -1856,6 +1863,8 @@ static void ctx_free(redivis_mount_ctx_t *ctx) {
     pthread_mutex_destroy(&ctx->auth_mutex);
     free(ctx->mount_point); free(ctx->cache_dir);
     free(ctx->api_base_url); free(ctx->auth_token);
+    for (size_t i = 0; i < ctx->n_request_headers; i++) free(ctx->request_headers[i]);
+    free(ctx->request_headers);
     free(ctx);
 }
 
@@ -1885,9 +1894,11 @@ static redivis_mount_ctx_t *build_ctx(const char *mount_point, SEXP s_cache_dir,
                                       SEXP s_dir_paths, SEXP s_dir_child_names,
                                       SEXP s_dir_child_is_dir,
                                       SEXP s_api_base_url, SEXP s_auth_token,
+                                      SEXP s_request_headers,
                                       SEXP s_verify_ssl, size_t block_size) {
     R_xlen_t n = XLENGTH(s_rel_paths);
     R_xlen_t n_dirs = XLENGTH(s_dir_paths);
+    R_xlen_t n_headers = XLENGTH(s_request_headers);
 
     redivis_mount_ctx_t *ctx = calloc(1, sizeof(redivis_mount_ctx_t));
     if (!ctx) Rf_error("fuse_mount: allocation failed");
@@ -1901,6 +1912,7 @@ static redivis_mount_ctx_t *build_ctx(const char *mount_point, SEXP s_cache_dir,
     ctx->cache_dir = strdup(CHAR(STRING_ELT(s_cache_dir, 0)));
     ctx->api_base_url = strdup(CHAR(STRING_ELT(s_api_base_url, 0)));
     ctx->auth_token = strdup(CHAR(STRING_ELT(s_auth_token, 0)));
+    ctx->request_headers = calloc(n_headers ? (size_t)n_headers : 1, sizeof(char *));
     ctx->verify_ssl = Rf_asLogical(s_verify_ssl) != FALSE;
     ctx->block_size = block_size;
     ctx->mounted_at = time(NULL);
@@ -1910,9 +1922,17 @@ static redivis_mount_ctx_t *build_ctx(const char *mount_point, SEXP s_cache_dir,
     ht_init(&ctx->dir_ht, (size_t)n_dirs);
     ht_init(&ctx->content_ht, (size_t)n);
     if (!ctx->mount_point || !ctx->cache_dir || !ctx->api_base_url || !ctx->auth_token ||
-        !ctx->entries || !ctx->dirs) {
+        !ctx->request_headers || !ctx->entries || !ctx->dirs) {
         ctx_free(ctx);
         Rf_error("fuse_mount: allocation failed");
+    }
+    for (R_xlen_t i = 0; i < n_headers; i++) {
+        char *header = strdup(CHAR(STRING_ELT(s_request_headers, i)));
+        if (!header) {
+            ctx_free(ctx);
+            Rf_error("fuse_mount: allocation failed");
+        }
+        ctx->request_headers[ctx->n_request_headers++] = header;
     }
     if (Rf_asLogical(s_temporary_cache) == TRUE) {
         /* A cache of its own, made in s_cache_dir (see TEMPORARY_CACHE_PREFIX) */
@@ -1984,8 +2004,8 @@ SEXP C_fuse_mount(SEXP s_mount_point, SEXP s_cache_dir,
                   SEXP s_keys, SEXP s_added_ats,
                   SEXP s_dir_paths, SEXP s_dir_child_names,
                   SEXP s_dir_child_is_dir,
-                  SEXP s_api_base_url, SEXP s_auth_token, SEXP s_verify_ssl,
-                  SEXP s_remove_mount_point) {
+                  SEXP s_api_base_url, SEXP s_auth_token, SEXP s_request_headers,
+                  SEXP s_verify_ssl, SEXP s_remove_mount_point) {
     int api_ver = load_fuse_library();
     if (api_ver == 0) {
         Rf_error("No FUSE library found. Install one of:\n"
@@ -2007,7 +2027,7 @@ SEXP C_fuse_mount(SEXP s_mount_point, SEXP s_cache_dir,
         mount_point, s_cache_dir, s_temporary_cache, s_max_cache_size,
         s_rel_paths, s_sizes, s_file_ids, s_keys, s_added_ats,
         s_dir_paths, s_dir_child_names, s_dir_child_is_dir,
-        s_api_base_url, s_auth_token, s_verify_ssl, DEFAULT_BLOCK_SIZE);
+        s_api_base_url, s_auth_token, s_request_headers, s_verify_ssl, DEFAULT_BLOCK_SIZE);
     ctx->api_version = api_ver;
     ctx->remove_mount_point = Rf_asLogical(s_remove_mount_point) == TRUE;
 
@@ -2094,8 +2114,8 @@ SEXP C_fuse_set_auth_token(SEXP ext_ptr, SEXP s_auth_token) {
    exactly as the FUSE callbacks read them, so none of this needs a FUSE installation. */
 SEXP C_fuse_cache_open(SEXP s_cache_dir, SEXP s_temporary_cache, SEXP s_max_cache_size,
                        SEXP s_rel_paths, SEXP s_sizes, SEXP s_file_ids, SEXP s_keys,
-                       SEXP s_api_base_url, SEXP s_auth_token, SEXP s_verify_ssl,
-                       SEXP s_block_size) {
+                       SEXP s_api_base_url, SEXP s_auth_token, SEXP s_request_headers,
+                       SEXP s_verify_ssl, SEXP s_block_size) {
     if (!load_curl_library()) Rf_error("libcurl could not be loaded");
     SEXP added_ats = PROTECT(Rf_allocVector(REALSXP, XLENGTH(s_rel_paths)));
     for (R_xlen_t i = 0; i < XLENGTH(added_ats); i++) REAL(added_ats)[i] = 0;
@@ -2105,7 +2125,8 @@ SEXP C_fuse_cache_open(SEXP s_cache_dir, SEXP s_temporary_cache, SEXP s_max_cach
         "", s_cache_dir, s_temporary_cache, s_max_cache_size,
         s_rel_paths, s_sizes, s_file_ids, s_keys, added_ats,
         no_dirs, no_children, no_children,
-        s_api_base_url, s_auth_token, s_verify_ssl, (size_t)Rf_asReal(s_block_size));
+        s_api_base_url, s_auth_token, s_request_headers, s_verify_ssl,
+        (size_t)Rf_asReal(s_block_size));
     SEXP ptr = PROTECT(R_MakeExternalPtr(ctx, R_NilValue, R_NilValue));
     R_RegisterCFinalizerEx(ptr, fuse_mount_finalizer, TRUE);
     UNPROTECT(4);

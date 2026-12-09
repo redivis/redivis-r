@@ -78,5 +78,6 @@ Collate:
     'config.R'
     'exceptions.R'
     'index.R'
+    'request_context.R'
     'retryable_upload.R'
     'zzz.R'

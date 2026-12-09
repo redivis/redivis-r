@@ -157,6 +157,7 @@ Directory <- R6::R6Class(
           manifest$dir_child_is_dir,
           as.character(api_base_url),
           as.character(auth_token),
+          fuse_request_headers(),
           get_verify_ssl(),
           remove_mount_point,
           PACKAGE = "redivis"
@@ -502,6 +503,14 @@ fuse_cache_key <- function(file) {
     "-",
     format(if (is.null(file$size)) 0 else file$size, scientific = FALSE)
   )
+}
+
+# The headers that describe this client to the API (see get_client_headers), as
+# the "Name: value" lines that a mount sends with each of its requests, which
+# it makes itself rather than through make_request()
+fuse_request_headers <- function() {
+  headers <- get_client_headers()
+  paste0(names(headers), ": ", unlist(headers))
 }
 
 # Supplies a mount with a fresh token, first refreshing it if it's past half

@@ -417,16 +417,33 @@ generate_api_url <- function(path) {
 
 version_info <- R.Version()
 redivis_version <- utils::packageVersion("redivis")
+
+# The API reads the library and its version from the start of the User-Agent,
+# and the AI agent running this session, if there is one, from the "agent/"
+# token at its end (see get_agent_name)
+get_user_agent <- function() {
+  user_agent <- str_interp(
+    "redivis-r/${redivis_version} (${version_info$platform}; R/${version_info$major}.${version_info$minor})"
+  )
+  agent_name <- get_agent_name()
+  if (!is.null(agent_name)) {
+    user_agent <- str_interp("${user_agent} agent/${agent_name}")
+  }
+  user_agent
+}
+
+# The headers that describe this client to the API, for every request made to
+# it (see get_request_context_headers)
+get_client_headers <- function() {
+  c(list("User-Agent" = get_user_agent()), get_request_context_headers())
+}
+
 # The Authorization header is omitted when no token can be obtained without
 # logging in, rather than prompting for a login, since the resource may be
 # publicly accessible. If it isn't, or needs more scope than the token has, the
 # server says so, and the caller logs in and retries.
 get_authorization_header <- function(as_list = FALSE) {
-  headers <- list(
-    "User-Agent" = str_interp(
-      "redivis-r/${redivis_version} (${version_info$platform}; R/${version_info$major}.${version_info$minor})"
-    )
-  )
+  headers <- get_client_headers()
   auth_token <- if (has_credentials()) {
     get_auth_token(scope = list(), allow_login = FALSE)
   }

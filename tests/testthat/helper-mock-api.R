@@ -49,6 +49,11 @@ mock_api_server <- function(port) {
     state$truncate_raw_file_once <- 0
     # rawFiles responses ignore the Range header, sending the whole file
     state$ignore_raw_file_range <- FALSE
+    # Redirect requests for raw files, as the API does to a signed URL for
+    # where a file is stored: "storage" to /storage/files/ on another host (the
+    # mock itself, by the name localhost rather than its address), or "api" to
+    # the API again, by a relative URL
+    state$redirect_raw_files <- NULL
     # The resumable upload sessions started (see /storage/ below), and whether
     # the first has expired
     state$storage_sessions <- 0
@@ -278,11 +283,25 @@ mock_api_server <- function(port) {
       path = path,
       query = query,
       authorized = authorized,
+      host = req$HTTP_HOST,
+      # How the client described itself (see R/request_context.R)
+      user_agent = req$HTTP_USER_AGENT,
+      client_session_id = req$HTTP_X_REDIVIS_CLIENT_SESSION_ID,
+      device_id = req$HTTP_X_REDIVIS_DEVICE_ID,
       # The payloads of the queries created
       payload = if (method == "POST" && path == "/api/v1/queries") {
         jsonlite::fromJSON(body, simplifyVector = FALSE)
       }
     )
+
+    # A stand-in for the signed URLs that raw file downloads are redirected to
+    if (startsWith(path, "/storage/files/")) {
+      file <- state$raw_files[[utils::URLdecode(sub("^/storage/files/", "", path))]]
+      return(raw_file(
+        file,
+        if (!isTRUE(state$ignore_raw_file_range)) req$HTTP_RANGE
+      ))
+    }
 
     # A stand-in for the signed URLs that temp uploads are sent to. A resumable
     # upload first starts a session, and is then sent to the session's URL.
@@ -341,6 +360,23 @@ mock_api_server <- function(port) {
       file <- state$raw_files[[utils::URLdecode(sub("^/api/v1/rawFiles/", "", path))]]
       if (is.null(file)) {
         return(json(list(status = 404, error = "not_found"), 404))
+      }
+      if (!is.null(state$redirect_raw_files) && is.null(query$redirected)) {
+        file_id <- sub("^/api/v1/rawFiles/", "", path)
+        location <- if (state$redirect_raw_files == "storage") {
+          sprintf(
+            "http://%s/storage/files/%s?signature=abc",
+            sub("^[^:]*", "localhost", req$HTTP_HOST),
+            file_id
+          )
+        } else {
+          sprintf("/api/v1/rawFiles/%s?redirected=true", file_id)
+        }
+        return(list(
+          status = 302L,
+          headers = list("Content-Type" = "text/plain", Location = location),
+          body = paste("Found. Redirecting to", location)
+        ))
       }
       return(raw_file(
         file,
