@@ -66,6 +66,7 @@ local_mount_cache <- function(
     manifest$keys,
     generate_api_url(""),
     auth_token,
+    fuse_request_headers(),
     FALSE,
     as.double(BLOCK),
     PACKAGE = "redivis"
@@ -115,6 +116,64 @@ test_that("a sequential read is a single request", {
 
   expect_identical(cache_read_all(cache), file_bytes("data"))
   expect_equal(mock$raw_file_ranges(), "bytes=0-")
+})
+
+test_that("a mount's requests describe the client as its other requests do", {
+  mock <- local_mock_api()
+  cache <- local_mount_cache(mock)
+
+  expect_identical(cache_read_all(cache), file_bytes("data"))
+
+  # A mount makes its own requests, from C (see fuse_request_headers)
+  request <- mock$requests()[[which(mock$paths() == "/api/v1/rawFiles/id-data.bin")]]
+  expect_true(request$authorized)
+  expect_identical(request$user_agent, get_user_agent())
+  expect_identical(request$client_session_id, get_client_session_id())
+  expect_identical(request$device_id, get_device_id())
+  expect_match(request$device_id, "^[0-9a-f-]{36}$")
+})
+
+test_that("a mount's read that's redirected to another host leaves its credentials behind", {
+  mock <- local_mock_api()
+  # As the API redirects a file's download to a signed URL for where it's stored
+  mock$set(redirect_raw_files = "storage", truncate_raw_file_once = 3 * BLOCK + 10)
+  cache <- local_mount_cache(mock)
+
+  expect_identical(cache_read_all(cache), file_bytes("data"))
+
+  # Cut short once, it resumed through the API
+  expect_equal(mock$raw_file_ranges(), c("bytes=0-", "bytes=3082-"))
+  requests <- mock$requests()
+  expect_equal(
+    sub("\\?.*$", "", mock$paths()),
+    rep(c("/api/v1/rawFiles/id-data.bin", "/storage/files/id-data.bin"), 2)
+  )
+  for (request in requests[c(1, 3)]) {
+    expect_true(request$authorized)
+    expect_identical(request$client_session_id, get_client_session_id())
+    expect_identical(request$device_id, get_device_id())
+  }
+  for (request in requests[c(2, 4)]) {
+    expect_match(request$host, "^localhost:")
+    expect_false(request$authorized)
+  }
+})
+
+test_that("a mount's read that's redirected within the API keeps its headers", {
+  mock <- local_mock_api()
+  mock$set(redirect_raw_files = "api")
+  cache <- local_mount_cache(mock)
+
+  expect_identical(cache_read_all(cache), file_bytes("data"))
+
+  requests <- mock$requests()
+  expect_length(requests, 2)
+  expect_identical(requests[[2]]$query$redirected, "true")
+  for (request in requests) {
+    expect_true(request$authorized)
+    expect_identical(request$client_session_id, get_client_session_id())
+    expect_identical(request$device_id, get_device_id())
+  }
 })
 
 test_that("a sequential read resumes exactly where a cut-short response ended", {

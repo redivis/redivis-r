@@ -44,8 +44,19 @@ future_map_chunked <- function(x, fn) {
   }
   chunk_count <- min(length(x), future::nbrOfWorkers())
   chunks <- split(x, cut(seq_along(x), breaks = chunk_count, labels = FALSE))
+  # The workers' requests belong to this session, so they carry its ID (see
+  # get_client_session_id): it's generated here, before any worker is forked,
+  # and handed to the workers that are R sessions of their own. As with the
+  # functions that run in parallel, the worker needs a local variable to find
+  # it by; and it's only tried, since a worker running an older install of the
+  # package has nowhere to keep the ID.
+  session_id <- get_client_session_id()
+  .set_client_session_id <- set_client_session_id
   futures <- lapply(chunks, function(chunk) {
-    future::future(lapply(chunk, fn))
+    future::future({
+      try(.set_client_session_id(session_id), silent = TRUE)
+      lapply(chunk, fn)
+    })
   })
   do.call(c, unname(future::value(futures)))
 }

@@ -1,6 +1,6 @@
 Package: redivis
 Title: Interface to the 'Redivis' API
-Version: 0.14.3
+Version: 0.14.4
 Authors@R:
     person("Redivis Inc.", email = "support@redivis.com", role = c("aut", "cre", "cph"))
 Description: Work with data on 'Redivis' <https://redivis.com> from R.
@@ -78,5 +78,6 @@ Collate:
     'config.R'
     'exceptions.R'
     'index.R'
+    'request_context.R'
     'retryable_upload.R'
     'zzz.R'
