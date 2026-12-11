@@ -96,7 +96,10 @@ redivis$config(
   config_dir,           # Where credentials are cached. Defaults to "~/.redivis"
   tmp_dir,              # For temporary files. Defaults to tempdir()
   max_parallelization,  # Default for methods' max_parallelization argument
-  progress              # Default for methods' progress argument (TRUE)
+  progress,             # Default for methods' progress argument (TRUE)
+  usage_rule_overrides  # For an organization's administrators, the usage
+                        #   rules of its datasets to override: any of
+                        #   "exports", "api", and "agents"
 )
 
 # Miscellaneous methods, for advanced use cases
