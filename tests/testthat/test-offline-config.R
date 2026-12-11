@@ -8,6 +8,7 @@ local_clean_config <- function(env = parent.frame()) {
     REDIVIS_PROGRESS = NA,
     REDIVIS_TMP_DIR = NA,
     REDIVIS_TMPDIR = NA,
+    REDIVIS_USAGE_RULE_OVERRIDES = NA,
     .local_envir = env
   )
   withr::defer(
@@ -132,4 +133,40 @@ test_that("credentials are reloaded when config_dir changes", {
   redivis$config(config_dir = file.path(dir, "b"))
   expect_true(has_credentials())
   expect_equal(auth_vars$cached_credentials$access_token, "token_b")
+})
+
+test_that("usage rule overrides are a set of known categories", {
+  local_clean_config()
+  expect_null(redivis$config()$usage_rule_overrides)
+  expect_equal(
+    redivis$config(usage_rule_overrides = c("API", " exports", "api"))$usage_rule_overrides,
+    c("api", "exports")
+  )
+  expect_equal(
+    redivis$config(usage_rule_overrides = "agents")$usage_rule_overrides,
+    "agents"
+  )
+  expect_null(redivis$config(usage_rule_overrides = NULL)$usage_rule_overrides)
+
+  withr::local_envvar(REDIVIS_USAGE_RULE_OVERRIDES = "agents, exports")
+  expect_equal(redivis$config()$usage_rule_overrides, c("agents", "exports"))
+
+  for (value in list("exprots", 5, c("api", NA))) {
+    expect_error(
+      redivis$config(usage_rule_overrides = value),
+      "usage_rule_overrides",
+      class = "redivis_value_error"
+    )
+  }
+})
+
+test_that("usage rule overrides are sent only when set", {
+  local_clean_config()
+  expect_null(get_client_headers()[["X-Redivis-Usage-Rule-Override"]])
+  redivis$config(usage_rule_overrides = c("api", "exports"))
+  expect_equal(get_client_headers()[["X-Redivis-Usage-Rule-Override"]], "api,exports")
+  expect_equal(
+    get_authorization_header(as_list = TRUE)[["X-Redivis-Usage-Rule-Override"]],
+    "api,exports"
+  )
 })
