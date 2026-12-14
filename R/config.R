@@ -68,6 +68,32 @@ parse_config_boolean <- function(value, name) {
   value
 }
 
+# The categories of an organization's usage rules that its administrators can
+# override. The API ignores any others, so a typo would otherwise only show up
+# as the refusal that the override was meant to get past
+USAGE_RULE_OVERRIDES <- c("exports", "api", "agents")
+
+# A character vector of categories, or a string of them separated by commas
+# (as the environment variable is)
+parse_config_usage_rule_overrides <- function(value, name) {
+  if (!is.character(value) || anyNA(value)) {
+    abort_redivis_value_error(str_interp(
+      "${name} must be a character vector, but got ${format(value)}"
+    ))
+  }
+  overrides <- tolower(trimws(unlist(strsplit(value, ",", fixed = TRUE))))
+  overrides <- unique(overrides[nzchar(overrides)])
+  unknown <- setdiff(overrides, USAGE_RULE_OVERRIDES)
+  if (length(unknown)) {
+    abort_redivis_value_error(str_interp(paste0(
+      '${name} can only include ',
+      '${paste0(\'"\', USAGE_RULE_OVERRIDES, \'"\', collapse = ", ")}, ',
+      'but got "${unknown[[1]]}"'
+    )))
+  }
+  overrides
+}
+
 # Each setting falls back to its environment variable when it hasn't been set
 # via redivis$config(), and then to its default, if it has one. Environment
 # variable names are always REDIVIS_ followed by the setting's name in
@@ -88,7 +114,11 @@ config_settings <- list(
     env = "REDIVIS_MAX_PARALLELIZATION",
     parse = parse_config_positive_integer
   ),
-  progress = list(env = "REDIVIS_PROGRESS", parse = parse_config_boolean, default = TRUE)
+  progress = list(env = "REDIVIS_PROGRESS", parse = parse_config_boolean, default = TRUE),
+  usage_rule_overrides = list(
+    env = "REDIVIS_USAGE_RULE_OVERRIDES",
+    parse = parse_config_usage_rule_overrides
+  )
 )
 
 # Only static state lives here; see the note at the top of auth.R
@@ -104,7 +134,8 @@ set_config <- function(
   config_dir,
   tmp_dir,
   max_parallelization,
-  progress
+  progress,
+  usage_rule_overrides
 ) {
   passed <- names(as.list(match.call()))[-1]
   args <- environment()

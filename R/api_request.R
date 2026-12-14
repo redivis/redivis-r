@@ -432,10 +432,18 @@ get_user_agent <- function() {
   user_agent
 }
 
+USAGE_RULE_OVERRIDE_HEADER <- "X-Redivis-Usage-Rule-Override"
+
 # The headers that describe this client to the API, for every request made to
-# it (see get_request_context_headers)
+# it (see get_request_context_headers), along with the usage rules to override,
+# when the usage_rule_overrides setting asks for any
 get_client_headers <- function() {
-  c(list("User-Agent" = get_user_agent()), get_request_context_headers())
+  headers <- c(list("User-Agent" = get_user_agent()), get_request_context_headers())
+  usage_rule_overrides <- get_config("usage_rule_overrides")
+  if (length(usage_rule_overrides)) {
+    headers[[USAGE_RULE_OVERRIDE_HEADER]] <- paste(usage_rule_overrides, collapse = ",")
+  }
+  headers
 }
 
 # The Authorization header is omitted when no token can be obtained without
